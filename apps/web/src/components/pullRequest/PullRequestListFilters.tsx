@@ -109,6 +109,7 @@ export function PullRequestSearchInput({
   placeholder,
   onChange,
   onSubmit,
+  onOpenReference,
 }: {
   value: string;
   busy?: boolean;
@@ -116,6 +117,8 @@ export function PullRequestSearchInput({
   placeholder: string;
   onChange: (value: string) => void;
   onSubmit: (value: string) => void;
+  /** Opens a pasted or entered pull request reference; true when it did, and the field clears. */
+  onOpenReference?: (value: string) => boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
@@ -131,15 +134,21 @@ export function PullRequestSearchInput({
         onFocus={() => setDraft(value)}
         onBlur={() => setDraft(null)}
         onChange={(event) => {
+          const pasted = (event.nativeEvent as InputEvent).inputType === "insertFromPaste";
+          if (pasted && onOpenReference?.(event.currentTarget.value)) {
+            setDraft("");
+            return;
+          }
           setDraft(event.currentTarget.value);
           onChange(event.currentTarget.value);
-          if ((event.nativeEvent as InputEvent).inputType === "insertFromPaste") {
-            onSubmit(event.currentTarget.value);
-          }
+          if (pasted) onSubmit(event.currentTarget.value);
         }}
         onKeyDown={(event) => {
           const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-          if (event.key === "Enter" && !composing) onSubmit(event.currentTarget.value);
+          if (event.key === "Enter" && !composing) {
+            if (onOpenReference?.(event.currentTarget.value)) setDraft("");
+            else onSubmit(event.currentTarget.value);
+          }
           if (event.key !== "Escape" || event.defaultPrevented) return;
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (!composing && !event.currentTarget.value) return;

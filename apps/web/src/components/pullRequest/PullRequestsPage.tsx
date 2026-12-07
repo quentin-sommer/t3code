@@ -3,6 +3,10 @@ import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pu
 import { AsyncResult, Atom } from "effect/reactivity";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
+  pullRequestLinkProject,
+  resolveLinkPullRequestInput,
+} from "@t3tools/client-runtime/pull-request-link-input";
+import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
@@ -23,6 +27,7 @@ import type {
   PullRequestListResult,
   PullRequestListState,
   PullRequestSummary,
+  RepositoryIdentity,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -109,6 +114,8 @@ import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOpenPanelPullRequestUrl } from "~/hooks/useOpenPanelPullRequestUrl";
+import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { toastManager } from "../ui/toast";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
@@ -143,6 +150,19 @@ import {
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
+
+/** The project a bare pull request number resolves against: every listed project reads one repository. */
+function soleRepositoryProject<
+  Project extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
+>(projects: ReadonlyArray<Project>): Project | undefined {
+  const repositories = new Set(
+    projects.map((project) => {
+      const link = pullRequestLinkProject(project.repositoryIdentity);
+      return link === null ? null : `${link.host}/${link.repository}`.toLowerCase();
+    }),
+  );
+  return repositories.size === 1 && !repositories.has(null) ? projects[0] : undefined;
+}
 
 function getShortcutContext() {
   return {
@@ -207,6 +227,7 @@ export function PullRequestsPage() {
   const statsPolicy: PullRequestStatsPolicy =
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
@@ -1249,6 +1270,46 @@ export function PullRequestsPage() {
     });
   };
 
+  // A pull request URL, or a bare number when the list reads one repository, opens that pull
+  // request, even one the list's filters hide; anything else stays a search.
+  const openPullRequestReference = (text: string): boolean => {
+    if (rightPanelRef === null) return false;
+    const numberProject = scopedProject ?? soleRepositoryProject(projects);
+    const resolved = resolveLinkPullRequestInput({
+      reference: text,
+      project: pullRequestLinkProject(numberProject?.repositoryIdentity),
+      hasProject: () => true,
+    });
+    if (resolved === null || !("link" in resolved)) return false;
+    const target = pullRequestLinkPanelTarget({
+      url: resolved.link.url,
+      environmentId: scopedEnvironmentId ?? numberProject?.environmentId,
+      projectId: numberProject?.id,
+      primaryEnvironmentId,
+      lendHostProject: true,
+    });
+    if (target === null) return false;
+    const { project, repository, number, host } = target;
+    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+      environmentId: project.environmentId,
+      projectId: project.id,
+      ...(host === undefined ? {} : { host }),
+      repository,
+      number,
+      url: resolved.link.url,
+    });
+    writePullRequestListPreferences(pullRequestListPreferences({ ...search, q: undefined }));
+    updateSearch({
+      q: undefined,
+      repository,
+      number,
+      selectedProjectId: project.id,
+      selectedEnvironmentId: project.environmentId,
+      selectedHost: host,
+    });
+    return true;
+  };
+
   const searchInput = (
     <PullRequestSearchInput
       value={search.q ?? ""}
@@ -1257,6 +1318,7 @@ export function PullRequestsPage() {
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
       onSubmit={submitQuery}
+      onOpenReference={openPullRequestReference}
     />
   );
   const panelToggleControls = (
