@@ -151,12 +151,19 @@ import {
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 
-/** The project a bare pull request number resolves against: every listed project reads one repository. */
+/**
+ * The project a bare pull request number resolves against: every listed project reads one
+ * repository. Tracked folders can add others to the list, so a project with any is ambiguous.
+ */
 function soleRepositoryProject<
-  Project extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
+  Project extends {
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+    readonly trackedFolders?: ReadonlyArray<unknown> | undefined;
+  },
 >(projects: ReadonlyArray<Project>): Project | undefined {
   const repositories = new Set(
     projects.map((project) => {
+      if (project.trackedFolders?.length) return null;
       const link = pullRequestLinkProject(project.repositoryIdentity);
       return link === null ? null : `${link.host}/${link.repository}`.toLowerCase();
     }),
@@ -1258,7 +1265,12 @@ export function PullRequestsPage() {
   const prefetchEntry = usePullRequestIntentPrefetch((entry) =>
     listedPullRequestsBySurface.has(pullRequestListEntryId(entry)),
   );
-  const selectEntry = (entry: PullRequestRowTarget) => {
+  const selectEntry = (
+    entry: Omit<PullRequestRowTarget, "host"> & {
+      readonly host?: string;
+      readonly url?: string;
+    },
+  ) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().openPullRequest(rightPanelRef, entry);
     updateSearch({
@@ -1274,38 +1286,30 @@ export function PullRequestsPage() {
   // request, even one the list's filters hide; anything else stays a search.
   const openPullRequestReference = (text: string): boolean => {
     if (rightPanelRef === null) return false;
-    const numberProject = scopedProject ?? soleRepositoryProject(projects);
+    const listRepositoryProject = soleRepositoryProject(scopedProject ? [scopedProject] : projects);
     const resolved = resolveLinkPullRequestInput({
       reference: text,
-      project: pullRequestLinkProject(numberProject?.repositoryIdentity),
+      project: pullRequestLinkProject(listRepositoryProject?.repositoryIdentity),
       hasProject: () => true,
     });
     if (resolved === null || !("link" in resolved)) return false;
+    const preferredProject = scopedProject ?? listRepositoryProject;
     const target = pullRequestLinkPanelTarget({
       url: resolved.link.url,
-      environmentId: scopedEnvironmentId ?? numberProject?.environmentId,
-      projectId: numberProject?.id,
+      environmentId: scopedEnvironmentId ?? preferredProject?.environmentId,
+      projectId: preferredProject?.id,
       primaryEnvironmentId,
       lendHostProject: true,
     });
     if (target === null) return false;
     const { project, repository, number, host } = target;
-    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+    selectEntry({
       environmentId: project.environmentId,
       projectId: project.id,
       ...(host === undefined ? {} : { host }),
       repository,
       number,
       url: resolved.link.url,
-    });
-    writePullRequestListPreferences(pullRequestListPreferences({ ...search, q: undefined }));
-    updateSearch({
-      q: undefined,
-      repository,
-      number,
-      selectedProjectId: project.id,
-      selectedEnvironmentId: project.environmentId,
-      selectedHost: host,
     });
     return true;
   };

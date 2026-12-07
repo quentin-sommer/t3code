@@ -117,10 +117,14 @@ export function PullRequestSearchInput({
   placeholder: string;
   onChange: (value: string) => void;
   onSubmit: (value: string) => void;
-  /** Opens a pasted or entered pull request reference; true when it did, and the field clears. */
+  /** Opens a pasted or entered pull request reference instead of searching; true when it did. */
   onOpenReference?: (value: string) => boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const clear = () => {
+    setDraft("");
+    onChange("");
+  };
   return (
     <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
       <InputGroupAddon>
@@ -133,20 +137,22 @@ export function PullRequestSearchInput({
         value={draft ?? value}
         onFocus={() => setDraft(value)}
         onBlur={() => setDraft(null)}
+        onPaste={(event) => {
+          if (!onOpenReference?.(event.clipboardData.getData("text/plain"))) return;
+          event.preventDefault();
+          clear();
+        }}
         onChange={(event) => {
-          const pasted = (event.nativeEvent as InputEvent).inputType === "insertFromPaste";
-          if (pasted && onOpenReference?.(event.currentTarget.value)) {
-            setDraft("");
-            return;
-          }
           setDraft(event.currentTarget.value);
           onChange(event.currentTarget.value);
-          if (pasted) onSubmit(event.currentTarget.value);
+          if ((event.nativeEvent as InputEvent).inputType === "insertFromPaste") {
+            onSubmit(event.currentTarget.value);
+          }
         }}
         onKeyDown={(event) => {
           const composing = event.nativeEvent.isComposing || event.keyCode === 229;
           if (event.key === "Enter" && !composing) {
-            if (onOpenReference?.(event.currentTarget.value)) setDraft("");
+            if (onOpenReference?.(event.currentTarget.value)) clear();
             else onSubmit(event.currentTarget.value);
           }
           if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -155,8 +161,7 @@ export function PullRequestSearchInput({
           // The pull requests page leaves on an Escape that reaches it.
           event.stopPropagation();
           if (composing) return;
-          setDraft("");
-          onChange("");
+          clear();
         }}
         placeholder={placeholder}
         aria-label={label}
